@@ -1,68 +1,83 @@
-﻿using System.Runtime.InteropServices;
-using System.Security;
-using System.Text;
+using System.Runtime.InteropServices;
 
 namespace EnergyStar.Interop
 {
-    internal class Win32Api
+    internal static unsafe partial class Win32Api
     {
-        [DllImport("user32.dll", SetLastError = true)]
-        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+        public const uint TH32CS_SNAPPROCESS = 0x00000002;
+        public static readonly IntPtr INVALID_HANDLE_VALUE = -1;
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern IntPtr OpenProcess(uint processAccess, bool bInheritHandle, uint processId);
+        [LibraryImport("user32.dll")]
+        public static partial IntPtr GetForegroundWindow();
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern bool QueryFullProcessImageName([In] IntPtr hProcess, [In] int dwFlags, [Out] StringBuilder lpExeName, ref int lpdwSize);
+        [LibraryImport("user32.dll")]
+        public static partial uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern bool SetProcessInformation([In] IntPtr hProcess,
-            [In] PROCESS_INFORMATION_CLASS ProcessInformationClass, IntPtr ProcessInformation, uint ProcessInformationSize);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern bool SetPriorityClass(IntPtr handle, PriorityClass priorityClass);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        [SuppressUnmanagedCodeSecurity]
+        [LibraryImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool CloseHandle(IntPtr hObject);
+        public static partial bool EnumChildWindows(IntPtr hwnd, delegate* unmanaged[Stdcall]<IntPtr, IntPtr, int> callback, IntPtr lParam);
 
-        public delegate bool WindowEnumProc(IntPtr hwnd, IntPtr lparam);
+        [LibraryImport("kernel32.dll")]
+        public static partial IntPtr GetCurrentProcess();
 
-        [DllImport("user32.dll")]
+        [LibraryImport("kernel32.dll")]
+        public static partial IntPtr OpenProcess(ProcessAccessFlags processAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint processId);
+
+        [LibraryImport("kernel32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool EnumChildWindows(IntPtr hwnd, WindowEnumProc callback, IntPtr lParam);
+        public static partial bool CloseHandle(IntPtr hObject);
+
+        [LibraryImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, char* lpExeName, ref uint lpdwSize);
+
+        [LibraryImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool SetProcessInformation(IntPtr hProcess,
+            PROCESS_INFORMATION_CLASS ProcessInformationClass, in PROCESS_POWER_THROTTLING_STATE ProcessInformation, uint ProcessInformationSize);
+
+        [LibraryImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool GetProcessInformation(IntPtr hProcess,
+            PROCESS_INFORMATION_CLASS ProcessInformationClass, ref PROCESS_POWER_THROTTLING_STATE ProcessInformation, uint ProcessInformationSize);
+
+        [LibraryImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool GetProcessTimes(IntPtr hProcess, out long creationTime, out long exitTime, out long kernelTime, out long userTime);
+
+        // Returns 0 on failure
+        [LibraryImport("kernel32.dll")]
+        public static partial PriorityClass GetPriorityClass(IntPtr handle);
+
+        [LibraryImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool SetPriorityClass(IntPtr handle, PriorityClass priorityClass);
+
+        [LibraryImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool ProcessIdToSessionId(uint dwProcessId, out uint pSessionId);
+
+        [LibraryImport("kernel32.dll")]
+        public static partial IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+        [LibraryImport("kernel32.dll", EntryPoint = "Process32FirstW")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool Process32First(IntPtr hSnapshot, PROCESSENTRY32W* lppe);
+
+        [LibraryImport("kernel32.dll", EntryPoint = "Process32NextW")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool Process32Next(IntPtr hSnapshot, PROCESSENTRY32W* lppe);
 
         [Flags]
         public enum ProcessAccessFlags : uint
         {
-            All = 0x001F0FFF,
-            Terminate = 0x00000001,
-            CreateThread = 0x00000002,
-            VirtualMemoryOperation = 0x00000008,
-            VirtualMemoryRead = 0x00000010,
-            VirtualMemoryWrite = 0x00000020,
-            DuplicateHandle = 0x00000040,
-            CreateProcess = 0x000000080,
-            SetQuota = 0x00000100,
             SetInformation = 0x00000200,
-            QueryInformation = 0x00000400,
             QueryLimitedInformation = 0x00001000,
-            Synchronize = 0x00100000
         }
 
         public enum PROCESS_INFORMATION_CLASS
         {
-            ProcessMemoryPriority,
-            ProcessMemoryExhaustionInfo,
-            ProcessAppMemoryInfo,
-            ProcessInPrivateInfo,
-            ProcessPowerThrottling,
-            ProcessReservedValue1,
-            ProcessTelemetryCoverageInfo,
-            ProcessProtectionLevelInfo,
-            ProcessLeapSecondInfo,
-            ProcessInformationClassMax,
+            ProcessPowerThrottling = 4,
         }
 
         [Flags]
@@ -70,18 +85,14 @@ namespace EnergyStar.Interop
         {
             None = 0x0,
             PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0x1,
+            // Windows 11 and later: timeBeginPeriod requests from the process are not honored
+            PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION = 0x4,
         }
 
         public enum PriorityClass : uint
         {
-            ABOVE_NORMAL_PRIORITY_CLASS = 0x8000,
-            BELOW_NORMAL_PRIORITY_CLASS = 0x4000,
-            HIGH_PRIORITY_CLASS = 0x80,
-            IDLE_PRIORITY_CLASS = 0x40,
             NORMAL_PRIORITY_CLASS = 0x20,
-            PROCESS_MODE_BACKGROUND_BEGIN = 0x100000,// 'Windows Vista/2008 and higher
-            PROCESS_MODE_BACKGROUND_END = 0x200000,//   'Windows Vista/2008 and higher
-            REALTIME_PRIORITY_CLASS = 0x100
+            IDLE_PRIORITY_CLASS = 0x40,
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -92,6 +103,21 @@ namespace EnergyStar.Interop
             public uint Version;
             public ProcessorPowerThrottlingFlags ControlMask;
             public ProcessorPowerThrottlingFlags StateMask;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct PROCESSENTRY32W
+        {
+            public uint dwSize;
+            public uint cntUsage;
+            public uint th32ProcessID;
+            public nuint th32DefaultHeapID;
+            public uint th32ModuleID;
+            public uint cntThreads;
+            public uint th32ParentProcessID;
+            public int pcPriClassBase;
+            public uint dwFlags;
+            public fixed char szExeFile[260];
         }
     }
 }

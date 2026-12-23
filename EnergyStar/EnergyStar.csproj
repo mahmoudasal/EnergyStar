@@ -1,17 +1,27 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType Condition="'$(Configuration)'=='ReleaseInvisible'">WinExe</OutputType>
     <OutputType Condition="'$(Configuration)'!='ReleaseInvisible'">Exe</OutputType>
-    <TargetFramework>net6.0</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
     <Configurations>Debug;Release;ReleaseInvisible</Configurations>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The SDK only optimizes the configuration named exactly "Release" by default -->
+    <Optimize Condition="'$(Configuration)'!='Debug'">true</Optimize>
+    <!-- The invisible build has no console, so its log calls are compiled out -->
+    <DefineConstants Condition="'$(Configuration)'!='ReleaseInvisible'">$(DefineConstants);CONSOLE_LOG</DefineConstants>
   </PropertyGroup>
 
-  <ItemGroup>
-    <Folder Include="Config\" />
-  </ItemGroup>
+  <!-- Native AOT: "dotnet publish" produces a single native exe, with no JIT or .NET runtime needed -->
+  <PropertyGroup>
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <EventSourceSupport>false</EventSourceSupport>
+  </PropertyGroup>
 
 </Project>

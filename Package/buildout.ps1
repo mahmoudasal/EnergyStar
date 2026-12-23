@@ -16,8 +16,8 @@ New-Item -ItemType Directory -Force -Path Package/buildout.amd64.release
 ((Get-Content -Path Package/EnergyStar.inx -Raw).Replace('$ARCH$','amd64')) | Set-Content -Path Package/buildout.amd64.release/EnergyStar.inf
 
 # Copy artifacts to buildout folder
-Copy-Item EnergyStar\bin\ReleaseInvisible\net6.0\win-arm64\publish\*.* Package/buildout.arm64.release
-Copy-Item EnergyStar\bin\ReleaseInvisible\net6.0\win-x64\publish\*.* Package/buildout.amd64.release
+Copy-Item EnergyStar\bin\ReleaseInvisible\net10.0-windows\win-arm64\publish\EnergyStar.exe Package/buildout.arm64.release
+Copy-Item EnergyStar\bin\ReleaseInvisible\net10.0-windows\win-x64\publish\EnergyStar.exe Package/buildout.amd64.release
 
 # Generate Catalog
 . "C:\Program Files (x86)\Windows Kits\10\bin\x86\inf2cat.exe" /driver:Package/buildout.arm64.release /os:10_CO_ARM64

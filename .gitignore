@@ -364,3 +364,6 @@ FodyWeavers.xsd
 
 # Packaging
 *.cab
+
+# Local .NET SDK
+.dotnet/

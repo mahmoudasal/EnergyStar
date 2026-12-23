@@ -5,29 +5,22 @@ on: [push, pull_request]
 jobs:
   build:
 
-    runs-on: ubuntu-latest
+    # Native AOT needs the MSVC linker, so this cannot be cross-compiled from Linux
+    runs-on: windows-latest
+
+    strategy:
+      matrix:
+        rid: [win-x64, win-arm64]
 
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
     - name: Setup .NET
-      uses: actions/setup-dotnet@v2
+      uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: 6.0.x
-    - name: Restore dependencies
-      run: dotnet restore
-    - name: Build
-      run: dotnet build --no-restore
-    - name: Test
-      run: dotnet test --no-build --verbosity normal
-    - name: Publish for win-x64
-      run: dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:PublishReadyToRun=true -p:PublishTrimmed=True
-    - name: Publish for win-arm64
-      run: dotnet publish -c Release -r win-arm64 --self-contained true -p:PublishSingleFile=true -p:PublishReadyToRun=true -p:PublishTrimmed=True
-    - uses: actions/upload-artifact@v3
+        dotnet-version: 10.0.x
+    - name: Publish for ${{ matrix.rid }}
+      run: dotnet publish EnergyStar/EnergyStar.csproj -c Release -r ${{ matrix.rid }}
+    - uses: actions/upload-artifact@v4
       with:
-        name: release-win-x64
-        path: /home/runner/work/EnergyStar/EnergyStar/EnergyStar/bin/Release/net6.0/win-x64/publish/EnergyStar.exe
-    - uses: actions/upload-artifact@v3
-      with:
-        name: release-win-arm64
-        path: /home/runner/work/EnergyStar/EnergyStar/EnergyStar/bin/Release/net6.0/win-arm64/publish/EnergyStar.exe
+        name: release-${{ matrix.rid }}
+        path: EnergyStar/bin/Release/net10.0-windows/${{ matrix.rid }}/publish/EnergyStar.exe
