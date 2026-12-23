@@ -71,7 +71,7 @@ namespace EnergyStar
         // Creation time tells a process apart from a later one that got the same PID
         private readonly record struct ThrottledProcess(long Created, long ThrottledAt, PowerState Original);
 
-        private readonly record struct ProcessEntry(uint ParentPid, bool Bypass);
+        private readonly record struct ProcessEntry(string Name, uint ParentPid, bool Bypass);
 
         private static readonly PowerState EcoState = new(Win32Api.PriorityClass.IDLE_PRIORITY_CLASS, EcoFlags, EcoFlags);
 
@@ -272,7 +272,7 @@ namespace EnergyStar
                 if (!Win32Api.ProcessIdToSessionId(entry.th32ProcessID, out uint sessionId) || sessionId != currentSessionId) continue;
 
                 var name = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(entry.szExeFile);
-                processes[entry.th32ProcessID] = new ProcessEntry(entry.th32ParentProcessID, bypassLookup.Contains(name));
+                processes[entry.th32ProcessID] = new ProcessEntry(name.ToString(), entry.th32ParentProcessID, bypassLookup.Contains(name));
             }
 
             Win32Api.CloseHandle(snapshot);
@@ -296,6 +296,30 @@ namespace EnergyStar
             }
 
             return tree;
+        }
+
+        // Apps on the user's "never slow down" list, including everything they started
+        private static HashSet<uint> GetExemptedProcesses()
+        {
+            var exempted = new HashSet<uint>();
+            if (Settings.NeverSlowDown.Count == 0) return exempted;
+
+            foreach (var (pid, entry) in processes)
+            {
+                if (!entry.Bypass && Settings.NeverSlowDown.Contains(entry.Name)) exempted.UnionWith(GetProcessTree(pid));
+            }
+
+            return exempted;
+        }
+
+        public static int ThrottledCount => throttled.Count;
+
+        // File names of the apps in this session that can be slowed down
+        public static IEnumerable<string> GetRunningApps()
+        {
+            RefreshProcesses();
+            return processes.Values.Where(entry => !entry.Bypass).Select(entry => entry.Name)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase);
         }
 
         public static void HandleForegroundEvent(IntPtr hwnd)
@@ -327,9 +351,10 @@ namespace EnergyStar
             }
 
             if (previousTree.Count > 0) Log.Write($"Throttle {previousTree[0]}, {previousTree.Count} process(es)");
+            var exempted = GetExemptedProcesses();
             foreach (var previousPid in previousTree)
             {
-                if (!focusedTree.Contains(previousPid)) ThrottleProcess(previousPid);
+                if (!focusedTree.Contains(previousPid) && !exempted.Contains(previousPid)) ThrottleProcess(previousPid);
             }
         }
 
@@ -339,10 +364,18 @@ namespace EnergyStar
         {
             if (!RefreshProcesses()) return;
 
+            // Some may be throttled from before the user exempted them. Unrecorded children first,
+            // as undoing an inherited priority needs the record of the parent.
+            var exempted = GetExemptedProcesses();
+            foreach (var pid in exempted.OrderBy(throttled.ContainsKey))
+            {
+                RestoreProcess(pid);
+            }
+
             var focusedTree = GetProcessTree(focusedPid);
             foreach (var (pid, entry) in processes)
             {
-                if (!entry.Bypass && !focusedTree.Contains(pid)) ThrottleProcess(pid);
+                if (!entry.Bypass && !focusedTree.Contains(pid) && !exempted.Contains(pid)) ThrottleProcess(pid);
             }
 
             // Forget processes that have exited
@@ -355,6 +388,7 @@ namespace EnergyStar
         public static void RestoreAll()
         {
             Log.Write($"Restore {throttled.Count} process(es)");
+            focusedPid = 0;
 
             // Unrecorded children first, as undoing an inherited priority needs the record of the parent
             if (RefreshProcesses())

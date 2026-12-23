@@ -10,9 +10,7 @@ EnergyStar is a terrible* Windows application that leverages [Windows EcoQoS API
 
 ## Known Limitations
 
-* Throttle is always engaged regardless of power scheme and power source.
 * System processes (which is Session 0) do not get throttled. Currently there are some assumption that non-user processes know what they are doing.
-* Process exemption list is not user configurable.
 
 ## Usage
 
@@ -20,7 +18,17 @@ Download the release binary and double click `EnergyStar.exe`
 
 Windows 11 is required. The program is a single native executable and does not need the .NET runtime.
 
-To stop it, run `EnergyStar.exe --stop`, or press Ctrl+C in the console build. This puts the priority and power settings of throttled processes back to what they were. Ending it from Task Manager does not.
+Closing the window leaves EnergyStar running in the tray, as a leaf icon that is gray while nothing is slowed down. Windows 11 may put it behind the `^` arrow; drag it to the taskbar to keep it visible. Click it to open the window, or right-click it for a menu.
+
+* **Pause** puts the settings of slowed down apps back to what they were, until you choose **Resume**.
+* **Slow down apps only on battery** is on by default, so EnergyStar waits while the computer is plugged in.
+* **Turn off CPU turbo on battery** is on by default. It sets the maximum processor state on battery of the current power plan to 99%, and puts it back when you plug in, pause or exit. If EnergyStar is killed, that happens the next time it starts.
+* **Start with Windows** starts this copy of `EnergyStar.exe` in the tray when you sign in, so put it in a permanent place first.
+* **Never slow down these apps** also covers everything that those apps start.
+* **Battery drain** is calculated from the remaining energy while on battery. To see what EnergyStar saves, compare the averages with it active and paused, doing similar things at the same screen brightness. They cover the time since EnergyStar started.
+* **Battery care plan** reminds you to plug in and unplug at certain charge levels. EnergyStar cannot start or stop charging itself, because Windows has no function for that. **Guide** explains the plans, how to make a battery last, and how to turn on the charge limit of HP business laptops.
+
+**Exit** in the menu, `EnergyStar.exe --stop`, and Ctrl+C in the console build undo all changes and close EnergyStar. Ending the process from the Details tab of Task Manager does not.
 
 ## Building
 

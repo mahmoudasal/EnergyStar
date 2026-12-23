@@ -8,6 +8,7 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
     <Configurations>Debug;Release;ReleaseInvisible</Configurations>
+    <ApplicationIcon>Assets\active.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- The SDK only optimizes the configuration named exactly "Release" by default -->
     <Optimize Condition="'$(Configuration)'!='Debug'">true</Optimize>
@@ -23,5 +24,10 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <EventSourceSupport>false</EventSourceSupport>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\active.ico" LogicalName="active.ico" />
+    <EmbeddedResource Include="Assets\paused.ico" LogicalName="paused.ico" />
+  </ItemGroup>
 
 </Project>

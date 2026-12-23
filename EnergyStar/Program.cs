@@ -1,5 +1,4 @@
 using EnergyStar.Interop;
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -7,17 +6,13 @@ namespace EnergyStar
 {
     internal static unsafe class Program
     {
-        private const uint HouseKeepingIntervalMs = 5 * 60 * 1000;
-        private const uint HouseKeepingToleranceMs = 60 * 1000;
-
-        private static IntPtr messageWindow;
         private static readonly ManualResetEventSlim restored = new();
 
         // Ctrl+C, or the console window being closed. Runs on its own thread.
         [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
         private static int ConsoleCtrlHandler(uint ctrlType)
         {
-            Event.PostMessage(messageWindow, Event.WM_CLOSE, 0, 0);
+            Event.PostMessage(MainWindow.Handle, Event.WM_CLOSE, 0, 0);
             // Windows ends the process once this returns, or after 5 seconds
             restored.Wait(4000);
             return 1;
@@ -37,7 +32,7 @@ namespace EnergyStar
                 Environment.Exit(120);
             }
 
-            var runningInstance = Event.FindMessageWindow();
+            var runningInstance = MainWindow.FindRunningInstance();
             if (args is ["--stop"])
             {
                 if (runningInstance == IntPtr.Zero)
@@ -56,42 +51,31 @@ namespace EnergyStar
             if (runningInstance != IntPtr.Zero)
             {
                 Console.WriteLine("EnergyStar is already running. Use --stop to stop it.");
+                Win32Api.GetWindowThreadProcessId(runningInstance, out uint runningPid);
+                Shell.AllowSetForegroundWindow(runningPid);
+                Event.PostMessage(runningInstance, Shell.WM_COMMAND, MainWindow.CommandShow, 0);
                 return 1;
             }
 
-            messageWindow = Event.CreateMessageWindow();
-            if (messageWindow == IntPtr.Zero) throw new Win32Exception();
-            Event.SetConsoleCtrlHandler(&ConsoleCtrlHandler, true);
-
             EnergyManager.ThrottleSelf();
-            HookManager.SubscribeToWindowEvents();
+            Settings.Load();
+            MainWindow.Create();
+            Tray.Create();
+            Controller.Start();
+            Event.SetConsoleCtrlHandler(&ConsoleCtrlHandler, true);
+            if (args is not [Startup.TrayArgument]) MainWindow.Show();
 
-            // Learn the current foreground app first, so that the initial sweep leaves it alone
-            EnergyManager.HandleForegroundEvent(Win32Api.GetForegroundWindow());
-            EnergyManager.ThrottleAllUserBackgroundProcesses();
-
-            if (Event.SetCoalescableTimer(IntPtr.Zero, 0, HouseKeepingIntervalMs, IntPtr.Zero, HouseKeepingToleranceMs) == 0)
-            {
-                throw new Win32Exception();
-            }
-
-            // The thread sleeps in GetMessage until a foreground change or the house keeping timer
+            // The thread sleeps in GetMessage until a foreground change, a timer or something the user does
             while (Event.GetMessage(out Win32WindowForegroundMessage msg, IntPtr.Zero, 0, 0) > 0)
             {
-                if (msg.Hwnd == messageWindow && msg.Message == Event.WM_CLOSE) break;
+                if (Shell.IsWindowVisible(MainWindow.Handle) && Event.IsDialogMessage(MainWindow.Handle, in msg)) continue;
 
-                if (msg.Hwnd == IntPtr.Zero && msg.Message == Event.WM_TIMER)
-                {
-                    EnergyManager.ThrottleAllUserBackgroundProcesses();
-                }
-                else
-                {
-                    Event.DispatchMessage(in msg);
-                }
+                Event.TranslateMessage(in msg);
+                Event.DispatchMessage(in msg);
             }
 
-            HookManager.UnsubscribeWindowEvents();
-            EnergyManager.RestoreAll();
+            Tray.Remove();
+            Controller.Stop();
             restored.Set();
             return 0;
         }
