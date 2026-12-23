@@ -113,6 +113,7 @@ namespace EnergyStar
             Shell.AppendMenu(menu, Shell.MF_STRING, MainWindow.CommandShow, "&Open");
             Shell.SetMenuDefaultItem(menu, MainWindow.CommandShow, 0);
             Shell.AppendMenu(menu, Shell.MF_STRING, MainWindow.CommandPause, Controller.Paused ? "&Resume" : "&Pause");
+            if (EnergyManager.FrozenAppCount > 0) Shell.AppendMenu(menu, Shell.MF_STRING, MainWindow.CommandWake, "&Wake frozen apps");
             Shell.AppendMenu(menu, Shell.MF_STRING | (Startup.IsEnabled ? Shell.MF_CHECKED : 0), MainWindow.CommandStartup, "&Start with Windows");
             Shell.AppendMenu(menu, Shell.MF_SEPARATOR, 0, null);
             Shell.AppendMenu(menu, Shell.MF_STRING, MainWindow.CommandExit, "E&xit");

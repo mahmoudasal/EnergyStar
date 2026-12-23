@@ -32,7 +32,21 @@ namespace EnergyStar
                 Environment.Exit(120);
             }
 
+            // The elevated copy that slows down services for the running instance
+            if (args is [WindowsServices.Argument, var parent]) return WindowsServices.RunHelper(parent);
+
             var runningInstance = MainWindow.FindRunningInstance();
+            // The elevated copy that the running instance has started
+            if (args is [WorkServices.Argument, "start" or "stop", .. var services])
+            {
+                var failed = WorkServices.Run(args[1] == "start", services);
+                if (runningInstance != IntPtr.Zero)
+                {
+                    Event.PostMessage(runningInstance, Shell.WM_COMMAND, (failed << 16) | MainWindow.CommandServicesDone, 0);
+                }
+                return failed;
+            }
+
             if (args is ["--stop"])
             {
                 if (runningInstance == IntPtr.Zero)
@@ -57,6 +71,8 @@ namespace EnergyStar
                 return 1;
             }
 
+            // Frozen apps have to wake up before Windows asks them to close
+            Win32Api.SetProcessShutdownParameters(0x3FF, 0);
             EnergyManager.ThrottleSelf();
             Settings.Load();
             MainWindow.Create();

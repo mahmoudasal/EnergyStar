@@ -12,12 +12,15 @@ namespace EnergyStar
         public static bool OnlyOnBattery { get; private set; } = true;
         public static bool TurboOffOnBattery { get; private set; } = true;
 
+        public static bool SlowServices { get; private set; } // Needs administrator rights, so off by default
+
         public static CarePlan CarePlan { get; private set; } = CarePlan.Off;
         public static int CustomPlugInAt { get; private set; } = 30;
         public static int CustomUnplugAt { get; private set; } = 80;
 
-        // File names of the apps that the user has exempted
-        public static HashSet<string> NeverSlowDown { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public static AppList NeverSlowDown { get; } = new(nameof(NeverSlowDown));
+        public static AppList AlwaysSlowDown { get; } = new(nameof(AlwaysSlowDown));
+        public static AppList FreezeOnBattery { get; } = new(nameof(FreezeOnBattery));
 
         public static void Load()
         {
@@ -28,14 +31,16 @@ namespace EnergyStar
 
                 OnlyOnBattery = key.GetValue(nameof(OnlyOnBattery)) is not 0;
                 TurboOffOnBattery = key.GetValue(nameof(TurboOffOnBattery)) is not 0;
+                SlowServices = key.GetValue(nameof(SlowServices)) is 1;
                 if (key.GetValue(nameof(CarePlan)) is int plan && Enum.IsDefined((CarePlan)plan)) CarePlan = (CarePlan)plan;
                 if (key.GetValue(nameof(CustomPlugInAt)) is int plugInAt && key.GetValue(nameof(CustomUnplugAt)) is int unplugAt
                     && BatteryCare.IsValid(plugInAt, unplugAt))
                 {
                     (CustomPlugInAt, CustomUnplugAt) = (plugInAt, unplugAt);
                 }
-                NeverSlowDown.Clear();
-                if (key.GetValue(nameof(NeverSlowDown)) is string[] names) NeverSlowDown.UnionWith(names);
+                NeverSlowDown.Load(key.GetValue(nameof(NeverSlowDown)));
+                AlwaysSlowDown.Load(key.GetValue(nameof(AlwaysSlowDown)));
+                FreezeOnBattery.Load(key.GetValue(nameof(FreezeOnBattery)));
             });
         }
 
@@ -51,6 +56,12 @@ namespace EnergyStar
             Save(nameof(TurboOffOnBattery), TurboOffOnBattery ? 1 : 0);
         }
 
+        public static void ToggleSlowServices()
+        {
+            SlowServices = !SlowServices;
+            Save(nameof(SlowServices), SlowServices ? 1 : 0);
+        }
+
         public static void SetCarePlan(CarePlan plan)
         {
             CarePlan = plan;
@@ -64,13 +75,6 @@ namespace EnergyStar
             Save(nameof(CustomUnplugAt), unplugAt);
         }
 
-        public static bool SetNeverSlowDown(string name, bool exempt)
-        {
-            if (!(exempt ? NeverSlowDown.Add(name) : NeverSlowDown.Remove(name))) return false;
-
-            Save(nameof(NeverSlowDown), NeverSlowDown.ToArray());
-            return true;
-        }
 
         public static object? Read(string name)
         {

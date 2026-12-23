@@ -4,25 +4,28 @@ using System.Runtime.InteropServices;
 
 namespace EnergyStar
 {
+    internal enum SlowDown
+    {
+        Nothing,
+        OnlyListed, // The user's "always slow down" list
+        Everything, // All background apps, except for the "never slow down" list
+    }
+
     // Everything here runs on the message loop thread, so no locking is needed
-    internal static unsafe class EnergyManager
+    internal static unsafe partial class EnergyManager
     {
         public static readonly HashSet<string> BypassProcessList = new(StringComparer.OrdinalIgnoreCase)
         {
             // Not ourselves
             "EnergyStar.exe",
-            // Edge has energy awareness
-            "msedge.exe",
-            "WebViewHost.exe",
+
             // UWP Frame has special handling, should not be throttled
             UWPFrameHostApp,
             // Fire extinguisher should not catch fire
             "taskmgr.exe",
             "procmon.exe",
             "procmon64.exe",
-            // Widgets
-            "Widgets.exe",
-            "WidgetBoard.exe",
+
             // System shell
             "dwm.exe",
             "explorer.exe",
@@ -37,6 +40,7 @@ namespace EnergyStar
             "ChsIME.exe",
             "ctfmon.exe",
             "TextInputHost.exe",
+            "TabTip.exe", // Touch keyboard
 #if DEBUG
             // Visual Studio
             "devenv.exe",
@@ -140,7 +144,7 @@ namespace EnergyStar
             return false;
         }
 
-        private static void ThrottleProcess(uint pid)
+        internal static void ThrottleProcess(uint pid)
         {
             var hProcess = Win32Api.OpenProcess(ProcessAccess, false, pid);
             if (hProcess == IntPtr.Zero) return;
@@ -298,19 +302,32 @@ namespace EnergyStar
             return tree;
         }
 
-        // Apps on the user's "never slow down" list, including everything they started
-        private static HashSet<uint> GetExemptedProcesses()
+        // The apps on one of the user's lists, including everything they started
+        private static HashSet<uint> GetListedProcesses(AppList list)
         {
-            var exempted = new HashSet<uint>();
-            if (Settings.NeverSlowDown.Count == 0) return exempted;
+            var listed = new HashSet<uint>();
+            if (list.IsEmpty) return listed;
 
             foreach (var (pid, entry) in processes)
             {
-                if (!entry.Bypass && Settings.NeverSlowDown.Contains(entry.Name)) exempted.UnionWith(GetProcessTree(pid));
+                if (!entry.Bypass && list.Matches(entry.Name)) listed.UnionWith(GetProcessTree(pid));
             }
 
-            return exempted;
+            return listed;
         }
+
+        // What may be slowed down while in the background
+        private static HashSet<uint> GetProcessesToThrottle(HashSet<uint> exempted)
+        {
+            var targets = Mode == SlowDown.OnlyListed
+                ? GetListedProcesses(Settings.AlwaysSlowDown)
+                : processes.Where(process => !process.Value.Bypass).Select(process => process.Key).ToHashSet();
+            targets.ExceptWith(exempted);
+            return targets;
+        }
+
+        // Call RestoreAll before changing this
+        public static SlowDown Mode { get; set; }
 
         public static int ThrottledCount => throttled.Count;
 
@@ -324,6 +341,9 @@ namespace EnergyStar
 
         public static void HandleForegroundEvent(IntPtr hwnd)
         {
+            // Windows covers an app that does not respond, such as a frozen one, with a window of its own
+            if (frozen.Count > 0 && Win32Api.HungWindowFromGhostWindow(hwnd) is var hung and not 0) hwnd = hung;
+
             var windowThreadId = Win32Api.GetWindowThreadProcessId(hwnd, out uint pid);
             // This is invalid, likely a process is dead, or idk
             if (windowThreadId == 0 || pid == 0) return;
@@ -338,6 +358,8 @@ namespace EnergyStar
 
             if (pid == focusedPid || !RefreshProcesses()) return;
 
+            HandleFocusForFreezing(focusedPid, pid, name);
+
             // Boost the current foreground app, and then impose EcoQoS for previous foreground app
             var previousTree = GetProcessTree(focusedPid);
             var focusedTree = GetProcessTree(pid);
@@ -351,31 +373,31 @@ namespace EnergyStar
             }
 
             if (previousTree.Count > 0) Log.Write($"Throttle {previousTree[0]}, {previousTree.Count} process(es)");
-            var exempted = GetExemptedProcesses();
+            var targets = GetProcessesToThrottle(GetListedProcesses(Settings.NeverSlowDown));
             foreach (var previousPid in previousTree)
             {
-                if (!focusedTree.Contains(previousPid) && !exempted.Contains(previousPid)) ThrottleProcess(previousPid);
+                if (!focusedTree.Contains(previousPid) && targets.Contains(previousPid)) ThrottleProcess(previousPid);
             }
         }
 
         public static void ThrottleSelf() => SetPowerThrottling(Win32Api.GetCurrentProcess(), EcoState);
 
-        public static void ThrottleAllUserBackgroundProcesses()
+        public static void ThrottleBackgroundProcesses()
         {
             if (!RefreshProcesses()) return;
 
             // Some may be throttled from before the user exempted them. Unrecorded children first,
             // as undoing an inherited priority needs the record of the parent.
-            var exempted = GetExemptedProcesses();
+            var exempted = GetListedProcesses(Settings.NeverSlowDown);
             foreach (var pid in exempted.OrderBy(throttled.ContainsKey))
             {
                 RestoreProcess(pid);
             }
 
             var focusedTree = GetProcessTree(focusedPid);
-            foreach (var (pid, entry) in processes)
+            foreach (var pid in GetProcessesToThrottle(exempted))
             {
-                if (!entry.Bypass && !focusedTree.Contains(pid) && !exempted.Contains(pid)) ThrottleProcess(pid);
+                if (!focusedTree.Contains(pid)) ThrottleProcess(pid);
             }
 
             // Forget processes that have exited
@@ -383,6 +405,26 @@ namespace EnergyStar
             {
                 if (!processes.ContainsKey(pid)) throttled.Remove(pid);
             }
+
+            FreezeUnusedApps(exempted);
+        }
+
+        // For the elevated copy, which knows its processes itself. Returns how many are still slow.
+        public static int RestoreRecorded()
+        {
+            foreach (var pid in throttled.Keys) RestoreProcess(pid);
+            return throttled.Count;
+        }
+
+        public static int ForgetEnded()
+        {
+            foreach (var pid in throttled.Keys)
+            {
+                var hProcess = Win32Api.OpenProcess(ProcessAccess, false, pid);
+                if (hProcess == IntPtr.Zero) throttled.Remove(pid);
+                else Win32Api.CloseHandle(hProcess);
+            }
+            return throttled.Count;
         }
 
         public static void RestoreAll()

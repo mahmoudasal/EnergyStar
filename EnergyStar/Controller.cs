@@ -12,13 +12,15 @@ namespace EnergyStar
         public static bool OnBattery { get; private set; }
         // Charge level, or null without a battery
         public static int? Percent { get; private set; }
-        public static bool Throttling { get; private set; }
+        public static bool Throttling => EnergyManager.Mode != SlowDown.Nothing;
         public static bool TurboFailed { get; private set; }
 
         public static string Status =>
             Paused ? "Paused" :
             !Throttling ? "Waiting: plugged in, nothing is slowed down" :
-            (OnBattery ? "Active on battery" : "Active") + $": {EnergyManager.ThrottledCount} background processes slowed down";
+            EnergyManager.Mode == SlowDown.OnlyListed ? $"Plugged in: only slowing down your list ({EnergyManager.ThrottledCount} processes)" :
+            (OnBattery ? "On battery" : "Active") + $": {EnergyManager.ThrottledCount} background processes slowed down"
+                + (EnergyManager.FrozenAppCount is var apps and > 0 ? $", {apps} app{(apps == 1 ? "" : "s")} frozen" : "");
 
         public static void Start()
         {
@@ -66,14 +68,25 @@ namespace EnergyStar
         // Undoes everything
         public static void Stop()
         {
-            StopThrottling();
+            SetMode(SlowDown.Nothing);
             Turbo.Restore();
+        }
+
+        // After a change to the lists of apps
+        public static void ApplyLists()
+        {
+            SetMode(SlowDown.Nothing);
+            Update();
         }
 
         public static void Update()
         {
-            if (!Paused && (OnBattery || !Settings.OnlyOnBattery)) StartThrottling();
-            else StopThrottling();
+            EnergyManager.AllowFreezing(!Paused && OnBattery);
+            SetMode(Paused ? SlowDown.Nothing :
+                OnBattery || !Settings.OnlyOnBattery ? SlowDown.Everything :
+                Settings.AlwaysSlowDown.IsEmpty ? SlowDown.Nothing : SlowDown.OnlyListed);
+
+            WindowsServices.SetSlow(Settings.SlowServices && EnergyManager.Mode == SlowDown.Everything);
 
             TurboFailed = false;
             if (!Paused && OnBattery && Settings.TurboOffOnBattery) TurboFailed = !Turbo.Disable();
@@ -88,16 +101,22 @@ namespace EnergyStar
             MainWindow.Refresh();
         }
 
+        private static void SetMode(SlowDown mode)
+        {
+            if (EnergyManager.Mode == mode) return;
+
+            StopThrottling();
+            EnergyManager.Mode = mode;
+            if (mode != SlowDown.Nothing) StartThrottling();
+        }
+
         private static void StartThrottling()
         {
-            if (Throttling) return;
-
-            Throttling = true;
             HookManager.SubscribeToWindowEvents();
 
             // Learn the current foreground app first, so that the initial sweep leaves it alone
             EnergyManager.HandleForegroundEvent(Win32Api.GetForegroundWindow());
-            EnergyManager.ThrottleAllUserBackgroundProcesses();
+            EnergyManager.ThrottleBackgroundProcesses();
 
             if (Event.SetCoalescableTimer(MainWindow.Handle, MainWindow.HouseKeepingTimer, 5 * MinuteMs, 0, MinuteMs) == 0)
             {
@@ -109,7 +128,7 @@ namespace EnergyStar
         {
             if (!Throttling) return;
 
-            Throttling = false;
+            EnergyManager.WakeAll();
             Event.KillTimer(MainWindow.Handle, MainWindow.HouseKeepingTimer);
             HookManager.UnsubscribeWindowEvents();
             EnergyManager.RestoreAll();

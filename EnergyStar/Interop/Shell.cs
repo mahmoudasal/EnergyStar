@@ -6,6 +6,8 @@ namespace EnergyStar.Interop
     internal static unsafe partial class Shell
     {
         public const uint WM_NULL = 0x0000;
+        public const uint WM_GETTEXT = 0x000D;
+        public const uint WM_QUERYENDSESSION = 0x0011;
         public const uint WM_ENDSESSION = 0x0016;
         public const uint WM_SETFONT = 0x0030;
         public const uint WM_SYSCOMMAND = 0x0112;
@@ -36,7 +38,14 @@ namespace EnergyStar.Interop
         public const uint BS_CHECKBOX = 0x0002;
         public const uint LBS_NOINTEGRALHEIGHT = 0x0100;
         public const uint ES_NUMBER = 0x2000;
+        public const uint CBS_DROPDOWN = 0x0002; // Can be typed in
         public const uint CBS_DROPDOWNLIST = 0x0003;
+        public const uint CBS_AUTOHSCROLL = 0x0040;
+
+        public const uint MB_OKCANCEL = 0x0001;
+        public const uint MB_ICONWARNING = 0x0030;
+        public const uint MB_DEFBUTTON2 = 0x0100;
+        public const int IDOK = 1;
 
         public const uint SWP_NOMOVE = 0x0002;
         public const uint SWP_NOZORDER = 0x0004;
@@ -153,6 +162,10 @@ namespace EnergyStar.Interop
         [LibraryImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static partial bool EnableWindow(IntPtr hwnd, [MarshalAs(UnmanagedType.Bool)] bool bEnable);
+
+        // Returns more than 32 if it worked
+        [LibraryImport("shell32.dll", EntryPoint = "ShellExecuteW", StringMarshalling = StringMarshalling.Utf16)]
+        public static partial IntPtr ShellExecute(IntPtr hwnd, string lpOperation, string lpFile, string? lpParameters, string? lpDirectory, int nShowCmd);
 
         [LibraryImport("user32.dll", EntryPoint = "MessageBoxW", StringMarshalling = StringMarshalling.Utf16)]
         public static partial int MessageBox(IntPtr hwnd, string lpText, string lpCaption, uint uType);

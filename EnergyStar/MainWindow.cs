@@ -30,9 +30,17 @@ namespace EnergyStar
         private const int CommandPlugInAt = 112;
         private const int CommandUnplugAt = 113;
         private const int CommandGuide = 114;
+        public const int CommandWake = 115;
+        private const int CommandListPicker = 116;
+        private const int CommandStopServices = 117;
+        private const int CommandStartServices = 118;
+        public const int CommandServicesDone = 119;
+        private const int CommandSlowServices = 120;
+        public const int CommandServicesDeclined = 121;
+        public const int CommandServicesSlowed = 122;
 
         private const int ClientWidth = 380;
-        private const int ClientHeight = 524;
+        private const int ClientHeight = 636;
 
         private record Control(IntPtr Handle, int X, int Y, int Width, int Height)
         {
@@ -41,13 +49,21 @@ namespace EnergyStar
 
         private static readonly List<Control> controls = [];
         private static Control status = null!, drain = null!, averageActive = null!, averagePaused = null!, pause = null!;
-        private static Control onlyOnBattery = null!, turbo = null!, startup = null!, appList = null!, appPicker = null!;
+        private static Control onlyOnBattery = null!, turbo = null!, slowServices = null!, startup = null!, appList = null!, appPicker = null!;
         private static Control carePlan = null!, careDescription = null!, plugInAt = null!, unplugAt = null!;
+        private static Control listPicker = null!, listDescription = null!, services = null!, stopServices = null!, startServices = null!;
         private static bool fillingCareLevels;
 
-        // Same order as in the controls
+        private static readonly (AppList Apps, string Name, string Description)[] lists =
+        [
+            (Settings.NeverSlowDown, "Never slow down or freeze", "Includes everything these apps start. This list wins over the others."),
+            (Settings.AlwaysSlowDown, "Always slow down, even when plugged in", "Except while you are using them."),
+            (Settings.FreezeOnBattery, "Freeze on battery", "After 5 to 10 minutes in the background they stop completely: no sync, sound or alerts. Switch to an app to wake it."),
+        ];
+        private static int currentList;
+
+        // Same order as in the control
         private static string[] listedApps = [];
-        private static string[] pickableApps = [];
 
         private static IntPtr font;
         private static uint taskbarCreatedMessage;
@@ -105,27 +121,36 @@ namespace EnergyStar
             const uint checkBox = Shell.WS_TABSTOP | Shell.BS_CHECKBOX;
             onlyOnBattery = AddControl("BUTTON", "Slow down apps only on &battery", checkBox, CommandOnlyOnBattery, 16, 154, 348, 22);
             turbo = AddControl("BUTTON", "Turn off CPU &turbo on battery (heavy work is slower)", checkBox, CommandTurbo, 16, 180, 348, 22);
-            startup = AddControl("BUTTON", "&Start with Windows", checkBox, CommandStartup, 16, 206, 348, 22);
+            slowServices = AddControl("BUTTON", "", checkBox, CommandSlowServices, 16, 206, 348, 22);
+            startup = AddControl("BUTTON", "&Start with Windows", checkBox, CommandStartup, 16, 232, 348, 22);
 
-            AddControl("STATIC", "Battery &care plan:", 0, 0, 16, 245, 110, 20);
-            carePlan = AddControl("COMBOBOX", "", Shell.WS_TABSTOP | Shell.WS_VSCROLL | Shell.CBS_DROPDOWNLIST, CommandCarePlan, 130, 241, 146, 200);
+            AddControl("STATIC", "Battery &care plan:", 0, 0, 16, 271, 110, 20);
+            carePlan = AddControl("COMBOBOX", "", Shell.WS_TABSTOP | Shell.WS_VSCROLL | Shell.CBS_DROPDOWNLIST, CommandCarePlan, 130, 267, 146, 200);
             foreach (var name in BatteryCare.PlanNames) Shell.SendMessage(carePlan.Handle, Shell.CB_ADDSTRING, 0, name);
-            AddControl("BUTTON", "&Guide", Shell.WS_TABSTOP, CommandGuide, 284, 240, 80, 28);
-            careDescription = AddControl("STATIC", "", 0, 0, 16, 274, 348, 36);
+            AddControl("BUTTON", "&Guide", Shell.WS_TABSTOP, CommandGuide, 284, 266, 80, 28);
+            careDescription = AddControl("STATIC", "", 0, 0, 16, 300, 348, 36);
             const uint levelBox = Shell.WS_TABSTOP | Shell.WS_BORDER | Shell.ES_NUMBER;
-            AddControl("STATIC", "Remind me to plug &in at", 0, 0, 16, 317, 140, 20);
-            plugInAt = AddControl("EDIT", "", levelBox, CommandPlugInAt, 158, 315, 36, 22);
-            AddControl("STATIC", "%, to &unplug at", 0, 0, 200, 317, 92, 20);
-            unplugAt = AddControl("EDIT", "", levelBox, CommandUnplugAt, 294, 315, 36, 22);
-            AddControl("STATIC", "%", 0, 0, 336, 317, 20, 20);
+            AddControl("STATIC", "Remind me to plug &in at", 0, 0, 16, 343, 140, 20);
+            plugInAt = AddControl("EDIT", "", levelBox, CommandPlugInAt, 158, 341, 36, 22);
+            AddControl("STATIC", "%, to &unplug at", 0, 0, 200, 343, 92, 20);
+            unplugAt = AddControl("EDIT", "", levelBox, CommandUnplugAt, 294, 341, 36, 22);
+            AddControl("STATIC", "%", 0, 0, 336, 343, 20, 20);
             foreach (var box in new[] { plugInAt, unplugAt }) Shell.SendMessage(box.Handle, Shell.EM_LIMITTEXT, 3, 0);
 
-            AddControl("STATIC", "&Never slow down these apps, and what they start:", 0, 0, 16, 358, 348, 20);
-            appList = AddControl("LISTBOX", "", Shell.WS_TABSTOP | Shell.WS_BORDER | Shell.WS_VSCROLL | Shell.LBS_NOINTEGRALHEIGHT, CommandAppList, 16, 380, 260, 92);
-            AddControl("BUTTON", "&Remove", Shell.WS_TABSTOP, CommandRemoveApp, 284, 380, 80, 28);
+            AddControl("STATIC", "App &list:", 0, 0, 16, 384, 60, 20);
             // The height of a combo box includes its open list
-            appPicker = AddControl("COMBOBOX", "", Shell.WS_TABSTOP | Shell.WS_VSCROLL | Shell.CBS_DROPDOWNLIST, CommandAppPicker, 16, 482, 260, 300);
-            AddControl("BUTTON", "&Add", Shell.WS_TABSTOP, CommandAddApp, 284, 481, 80, 28);
+            listPicker = AddControl("COMBOBOX", "", Shell.WS_TABSTOP | Shell.WS_VSCROLL | Shell.CBS_DROPDOWNLIST, CommandListPicker, 80, 380, 284, 200);
+            foreach (var list in lists) Shell.SendMessage(listPicker.Handle, Shell.CB_ADDSTRING, 0, list.Name);
+            Shell.SendMessage(listPicker.Handle, Shell.CB_SETCURSEL, currentList, 0);
+            listDescription = AddControl("STATIC", "", 0, 0, 16, 412, 348, 36);
+            appList = AddControl("LISTBOX", "", Shell.WS_TABSTOP | Shell.WS_BORDER | Shell.WS_VSCROLL | Shell.LBS_NOINTEGRALHEIGHT, CommandAppList, 16, 452, 260, 92);
+            AddControl("BUTTON", "&Remove", Shell.WS_TABSTOP, CommandRemoveApp, 284, 452, 80, 28);
+            appPicker = AddControl("COMBOBOX", "", Shell.WS_TABSTOP | Shell.WS_VSCROLL | Shell.CBS_DROPDOWN | Shell.CBS_AUTOHSCROLL, CommandAppPicker, 16, 554, 260, 300);
+            AddControl("BUTTON", "&Add", Shell.WS_TABSTOP, CommandAddApp, 284, 553, 80, 28);
+
+            services = AddControl("STATIC", "", 0, 0, 16, 601, 176, 20);
+            stopServices = AddControl("BUTTON", "St&op...", Shell.WS_TABSTOP, CommandStopServices, 196, 596, 80, 28);
+            startServices = AddControl("BUTTON", "Start", Shell.WS_TABSTOP, CommandStartServices, 284, 596, 80, 28);
         }
 
         private static Control AddControl(string type, string text, uint style, int id, int x, int y, int width, int height)
@@ -189,7 +214,30 @@ namespace EnergyStar
             SetText(pause, Controller.Paused ? "&Resume" : "&Pause");
             SetChecked(onlyOnBattery, Settings.OnlyOnBattery);
             SetChecked(turbo, Settings.TurboOffOnBattery);
+            SetText(slowServices, "Also slow down &Windows services" + (WindowsServices.SlowedCount is var slowed and > 0 ? $": {slowed} slowed down" : " (asks for admin rights)"));
+            SetChecked(slowServices, Settings.SlowServices);
             SetChecked(startup, Startup.IsEnabled);
+            RefreshServices();
+        }
+
+        private static void RefreshServices()
+        {
+            var running = WorkServices.Running.Length;
+            var toStart = WorkServices.ToStart.Length;
+            SetText(services, running + toStart == 0 ? "Work services: none" : $"Work services: {running} running" + (toStart > 0 ? $", {toStart} off" : ""));
+            Shell.EnableWindow(stopServices.Handle, running > 0);
+            Shell.EnableWindow(startServices.Handle, toStart > 0);
+        }
+
+        private static void ChangeServices(bool start)
+        {
+            var names = string.Join("\n", WorkServices.Running.Select(name => "    " + name));
+            if (!start && Shell.MessageBox(Handle, $"This stops:\n\n{names}\n\nSave your work and close SOLIDWORKS and its tools first. They may not "
+                + "open or find their data until you choose Start here, or restart Windows.\n\nWindows will ask for administrator rights.",
+                "Stop work services", Shell.MB_OKCANCEL | Shell.MB_ICONWARNING | Shell.MB_DEFBUTTON2) != Shell.IDOK) return;
+
+            if (WorkServices.Request(start)) SetText(services, start ? "Starting services..." : "Stopping services...");
+            else Refresh();
         }
 
         private static string FormatAverage(string label, BatteryMeter.Average average) =>
@@ -260,23 +308,51 @@ namespace EnergyStar
 
         private static void RefreshApps()
         {
-            listedApps = Settings.NeverSlowDown.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+            var list = lists[currentList];
+            SetText(listDescription, list.Description);
+            listedApps = list.Apps.Names;
             Shell.SendMessage(appList.Handle, Shell.LB_RESETCONTENT, 0, 0);
             foreach (var name in listedApps) Shell.SendMessage(appList.Handle, Shell.LB_ADDSTRING, 0, name);
 
-            pickableApps = EnergyManager.GetRunningApps().Where(name => !Settings.NeverSlowDown.Contains(name)).ToArray();
             Shell.SendMessage(appPicker.Handle, Shell.CB_RESETCONTENT, 0, 0);
-            foreach (var name in pickableApps) Shell.SendMessage(appPicker.Handle, Shell.CB_ADDSTRING, 0, name);
+            foreach (var name in EnergyManager.GetRunningApps())
+            {
+                if (list.Apps.Matches(name) || (list.Apps == Settings.FreezeOnBattery && !EnergyManager.CanFreeze(name))) continue;
+                Shell.SendMessage(appPicker.Handle, Shell.CB_ADDSTRING, 0, name);
+            }
         }
 
-        private static void ChangeExemption(string[] apps, IntPtr selected, bool exempt)
+        private static void AddApp()
+        {
+            const int maxLength = 260;
+            var buffer = stackalloc char[maxLength];
+            var length = (int)Shell.SendMessage(appPicker.Handle, Shell.WM_GETTEXT, maxLength, (IntPtr)buffer);
+            if (length == 0) return;
+
+            var apps = lists[currentList].Apps;
+            var name = AppList.Normalize(new string(buffer, 0, length));
+            if (name == null)
+            {
+                SetText(listDescription, "Not added: use a file name such as app.exe, or a pattern such as adobe*.");
+            }
+            else if (apps == Settings.FreezeOnBattery && !EnergyManager.CanFreeze(name))
+            {
+                SetText(listDescription, "Not added: other programs would hang while this one is frozen.");
+            }
+            else ChangeList(apps, name, true);
+        }
+
+        private static void RemoveApp()
         {
             // Nothing selected is -1
-            if (selected < 0 || selected >= apps.Length || !Settings.SetNeverSlowDown(apps[selected], exempt)) return;
+            var selected = Shell.SendMessage(appList.Handle, Shell.LB_GETCURSEL, 0, 0);
+            if (selected >= 0 && selected < listedApps.Length) ChangeList(lists[currentList].Apps, listedApps[selected], false);
+        }
 
-            if (Controller.Throttling) EnergyManager.ThrottleAllUserBackgroundProcesses();
+        private static void ChangeList(AppList apps, string name, bool listed)
+        {
+            if (apps.Set(name, listed)) Controller.ApplyLists();
             RefreshApps();
-            Refresh();
         }
 
         private static void HandleCommand(int command, int notification)
@@ -300,6 +376,19 @@ namespace EnergyStar
                     Settings.ToggleTurboOffOnBattery();
                     Controller.Update();
                     break;
+                case CommandSlowServices:
+                    Settings.ToggleSlowServices();
+                    Controller.Update();
+                    break;
+                case CommandServicesDeclined:
+                    WindowsServices.HelperDeclined();
+                    if (Settings.SlowServices) Settings.ToggleSlowServices();
+                    Refresh();
+                    break;
+                case CommandServicesSlowed:
+                    WindowsServices.SlowedCount = notification;
+                    Refresh();
+                    break;
                 case CommandStartup:
                     Startup.Toggle();
                     Refresh();
@@ -309,10 +398,10 @@ namespace EnergyStar
                     Refresh();
                     break;
                 case CommandAddApp:
-                    ChangeExemption(pickableApps, Shell.SendMessage(appPicker.Handle, Shell.CB_GETCURSEL, 0, 0), true);
+                    AddApp();
                     break;
                 case CommandRemoveApp:
-                    ChangeExemption(listedApps, Shell.SendMessage(appList.Handle, Shell.LB_GETCURSEL, 0, 0), false);
+                    RemoveApp();
                     break;
                 case CommandAppPicker when notification == Shell.CBN_DROPDOWN:
                     RefreshApps();
@@ -326,6 +415,21 @@ namespace EnergyStar
                 case CommandGuide:
                     Shell.MessageBox(Handle, BatteryCare.Guide, "Battery care guide", 0);
                     break;
+                case CommandListPicker when notification == Shell.CBN_SELCHANGE:
+                    currentList = Math.Max(0, (int)Shell.SendMessage(listPicker.Handle, Shell.CB_GETCURSEL, 0, 0));
+                    RefreshApps();
+                    break;
+                case CommandWake:
+                    EnergyManager.WakeAll();
+                    Refresh();
+                    break;
+                case CommandStopServices or CommandStartServices:
+                    ChangeServices(command == CommandStartServices);
+                    break;
+                case CommandServicesDone:
+                    if (notification > 0) Tray.Notify("Work services", $"{notification} of the services could not be stopped or started.");
+                    Refresh();
+                    break;
                 case CommandExit:
                     Event.PostQuitMessage(0);
                     break;
@@ -338,7 +442,7 @@ namespace EnergyStar
             {
                 // One may still be queued after its timer has been stopped
                 case HouseKeepingTimer when Controller.Throttling:
-                    EnergyManager.ThrottleAllUserBackgroundProcesses();
+                    EnergyManager.ThrottleBackgroundProcesses();
                     break;
                 case BatteryTimer when Controller.OnBattery:
                     BatteryMeter.AddSample(Environment.TickCount64, BatteryMeter.ReadEnergy(), Controller.Paused);
@@ -364,6 +468,10 @@ namespace EnergyStar
                 case Event.WM_CLOSE:
                     Event.PostQuitMessage(0);
                     return 0;
+                case Shell.WM_QUERYENDSESSION:
+                    // Apps cannot close while they are frozen, and would hold up the shutdown
+                    EnergyManager.WakeAll();
+                    return 1;
                 case Shell.WM_ENDSESSION when wParam != 0:
                     // Windows ends the process after this. The power plan is the only change that would remain.
                     Turbo.Restore();

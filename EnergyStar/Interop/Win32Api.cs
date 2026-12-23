@@ -68,9 +68,66 @@ namespace EnergyStar.Interop
         [return: MarshalAs(UnmanagedType.Bool)]
         public static partial bool Process32Next(IntPtr hSnapshot, PROCESSENTRY32W* lppe);
 
+        [LibraryImport("user32.dll")]
+        public static partial IntPtr GetClipboardOwner();
+
+        // Returns 0 if it is not a ghost window
+        [LibraryImport("user32.dll")]
+        public static partial IntPtr HungWindowFromGhostWindow(IntPtr hwndGhost);
+
+        public const uint PROCESS_STATE_ALL_ACCESS = 0x000F0001;
+        public const int ProcessStateChangeSuspend = 0;
+
+        // Undocumented, since Windows 11. The process resumes when the last handle to the state change is closed.
+        [LibraryImport("ntdll.dll")]
+        public static partial int NtCreateProcessStateChange(out IntPtr ProcessStateChangeHandle, uint DesiredAccess,
+            IntPtr ObjectAttributes, IntPtr ProcessHandle, ulong Reserved);
+
+        [LibraryImport("ntdll.dll")]
+        public static partial int NtChangeProcessState(IntPtr ProcessStateChangeHandle, IntPtr ProcessHandle, int StateChangeType,
+            IntPtr ExtendedInformation, nuint ExtendedInformationLength, ulong Reserved);
+
+        public const uint TOKEN_ADJUST_PRIVILEGES = 0x0020;
+        public const uint SE_PRIVILEGE_ENABLED = 2;
+
+        [LibraryImport("advapi32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
+
+        [LibraryImport("advapi32.dll", EntryPoint = "LookupPrivilegeValueW", StringMarshalling = StringMarshalling.Utf16)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool LookupPrivilegeValue(string? lpSystemName, string lpName, out LUID lpLuid);
+
+        [LibraryImport("advapi32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool AdjustTokenPrivileges(IntPtr TokenHandle, [MarshalAs(UnmanagedType.Bool)] bool DisableAllPrivileges,
+            in TOKEN_PRIVILEGES NewState, uint BufferLength, IntPtr PreviousState, IntPtr ReturnLength);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct LUID
+        {
+            public uint LowPart;
+            public int HighPart;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct TOKEN_PRIVILEGES
+        {
+            public uint PrivilegeCount;
+            public LUID Luid;
+            public uint Attributes;
+        }
+
+        // Applications with a higher level, up to 0x3FF, are told earlier that the session ends
+        [LibraryImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool SetProcessShutdownParameters(uint dwLevel, uint dwFlags);
+
         [Flags]
         public enum ProcessAccessFlags : uint
         {
+            SuspendResume = 0x00000800,
+            Synchronize = 0x00100000,
             SetInformation = 0x00000200,
             QueryLimitedInformation = 0x00001000,
         }
